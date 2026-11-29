@@ -1,0 +1,62 @@
+name: Bug report
+description: sub-handyman measured wrong, crashed, or produced an unexpected report
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This tool reads the subtitle track inside the video as its reference, so the
+        shortest useful report is the one printed by running it. Paste that whole block.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: One sentence. What you ran, what you expected, what you got.
+      placeholder: 'Measured -5.30s but the real offset is about +1.5s.'
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Tool output
+      description: Full output of the run, including the report lines.
+      render: console
+      placeholder: |
+        $ ./sub_handyman.py movie.mkv
+        🔧 movie
+            subtitle: movie.tr.srt (1245 lines)
+            offset: -5.30s · overlap: 98.4% (unchanged: 84.4%)
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Media facts
+      description: ffprobe summary. No file upload needed, do not attach the media.
+      render: console
+      placeholder: |
+        $ ffprobe -hide_banner movie.mkv
+        Duration / streams (video, audio, subtitle codecs and language tags)
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Which behaviour is wrong
+      options:
+        - Measured offset is wrong
+        - fps/drift detection is wrong
+        - --fix produced a bad file
+        - --scan missed or duplicated a file
+        - Report text or exit code
+        - Crash / traceback
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: '`python3 -V`, `ffprobe -version | head -1`, OS.'
+      placeholder: 'Python 3.12.3 · ffprobe 6.1.1 · Ubuntu 24.04 arm64'
+    validations:
+      required: true

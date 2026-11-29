@@ -1,0 +1,30 @@
+name: Close inactive issues
+on:
+  schedule:
+    - cron: "42 5 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/stale@v9
+        with:
+          days-before-issue-stale: 45
+          days-before-issue-close: 15
+          stale-issue-label: stale
+          stale-issue-message: >-
+            No activity for 45 days. The measurement needs the reporter's media to
+            reproduce, so this stays open only while someone is available to answer.
+            It closes automatically in 15 days unless a comment is added.
+          close-issue-message: >-
+            Closed for inactivity. Add a comment with the tool output and it reopens.
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          exempt-issue-labels: no-stale,security
+          operations-per-run: 30
