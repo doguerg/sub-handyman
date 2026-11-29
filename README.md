@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/readme/hero.png" width="100%" alt="Video ile altyazıyı karşılaştırıp kaymayı ölçen araç">
+</p>
+
 # sub-handyman
 
 **Find out how far a subtitle is off, and fix it, without opening an editor.**
