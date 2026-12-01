@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/readme/hero-en.png" width="100%" alt="Measures subtitle drift against the video and fixes it">
+  <img src="./assets/readme/hero-en.svg" width="100%" alt="Measures subtitle drift against the video and fixes it">
 </p>
 
 # sub-handyman

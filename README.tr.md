@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/readme/hero-tr.png" width="100%" alt="Altyazı kaymasını ölç, tek komutla düzelt">
+  <img src="./assets/readme/hero-tr.svg" width="100%" alt="Altyazı kaymasını ölç, tek komutla düzelt">
 </p>
 
 # sub-handyman
