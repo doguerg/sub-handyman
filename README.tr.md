@@ -102,7 +102,7 @@ chmod +x sub_handyman.py
 python3 sub_handyman.py --version
 ```
 
-Son komut `sub_handyman 1.2.1` yazmalı. Yazıyorsa hazırsın.
+Son komut `sub_handyman 1.3.2` yazmalı. Yazıyorsa hazırsın.
 
 Her klasörden çalıştırmak istersen PATH'e bağla:
 
@@ -126,9 +126,10 @@ Filmler/
     └── Bir Film.tr.srt      <- düzeltmek istediğin altyazı
 ```
 
-Adların birebir aynı olması şart değil. Araç, adı videonun adıyla başlayan
-altyazı dosyalarına bakıyor; `Bir Film.mkv` dosyası `Bir Film.tr.srt` dosyasını
-bulur. Yine de altyazıyı videonun adıyla adlandırmak iyi bir alışkanlık, klasörde
+Adların birebir aynı olması şart değil. Araç, adı videonun adıyla başlayıp bir
+ayırıcı (`.`, `_`, `-`, boşluk ya da doğrudan `.srt`) ile devam eden altyazı
+dosyalarına bakıyor; `Bir Film.mkv` dosyası `Bir Film.tr.srt` dosyasını bulur.
+Yine de altyazıyı videonun adıyla adlandırmak iyi bir alışkanlık, klasörde
 birkaç dil varsa karışıklığı bu önler.
 
 ### 2. Önce ölç, hiçbir şeyi değiştirme
@@ -149,7 +150,7 @@ Bir noktada emin değilsen burada dur. Ölçmek hiçbir dosyayı değiştirmez.
 | `✅` | Altyazı zaten oturuyor | Hiçbir şey. Dosyaya dokunma. |
 | `🔧` | Kaydırma işe yarar | 4. adıma geç. |
 | `❔` | Araç emin değil | Dur. Önce [Bir şey ters giderse](#bir-şey-ters-giderse) bölümünü oku. |
-| `⚠️ ad: …` | Ölçemedi | Mesajı oku. Genelde altyazı yok ya da video okunamıyor. |
+| `⚠️ film: …` | Ölçemedi | Mesajı oku. Genelde altyazı yok ya da video okunamıyor. |
 
 ### 4. Sayının mantıklı olduğunu kontrol et
 
@@ -162,7 +163,7 @@ Rapor kaymayı üç yerde ölçer: filmin başında, ortasında ve sonunda.
 Üçü de aynıysa altyazı her yerde aynı kadar geç kalmış demektir ve tek kaydırma
 bütün filmi düzeltir. Sık görülen durum bu.
 
-Aralarında bir saniyeden fazla fark varsa araç bir `⚠️` satırı ekler. O zaman
+Aralarında 1.5 saniyeden fazla fark varsa araç bir `⚠️` satırı ekler. O zaman
 altyazı sadece geç kalmamış, tek kaydırma yetmez. Uygulama.
 
 Sayı yerine `?` görürsen o bölümde on satırdan az replik var, ölçülecek bir şey
@@ -180,8 +181,9 @@ python3 sub_handyman.py "Filmler/Bir Film/Bir Film.mkv" --fix
     → shift by -5.30s? [y/N]
 ```
 
-`y` yaz. Altyazıyı `.bak` olarak saklar, sonra zamanları aynı dosyada yeniden
-yazar. Script ve toplu işlerde soru sormasın diye `--yes` ekle:
+`y` yaz (`--lang tr` ile çalışıyorsan soru `[e/H]` çıkar, `e` yaz). Altyazıyı
+`.bak` olarak saklar, sonra zamanları aynı dosyada yeniden yazar. Script ve toplu
+işlerde soru sormasın diye `--yes` ekle:
 
 ```bash
 python3 sub_handyman.py "Filmler/Bir Film/Bir Film.mkv" --fix --yes
@@ -245,9 +247,9 @@ parça konuşur:
 
 | Satır | Ne anlatıyor |
 | --- | --- |
-| `parts` sayısı | Altyazının kaç parçaya bölündüğü. Her parça kendi kaymasını alır. |
-| `+10.68s to +24.70s` | En küçük ve en büyük kayma. İkisi arasındaki fark, tek kaydırmanın neden yetmediğini gösterir. |
-| `parts start at` | Her parçanın hangi dakikada başladığı ve o dakikadan sonra geçerli kayma. `0:18 +10.68`, on sekiz saniyeden sonra altyazıya 10.68 saniye eklenir demek. |
+| `5 parçada` | Altyazının kaç parçaya bölündüğü. Her parça kendi kaymasını alır. |
+| `+10.68 ile +24.70 sn` | En küçük ve en büyük kayma. İkisi arasındaki fark, tek kaydırmanın neden yetmediğini gösterir. |
+| `parçaların başladığı yerler` | Her parçanın hangi dakikada başladığı ve o dakikadan sonra geçerli kayma. `0:18 +10.68`, on sekiz saniyeden sonra altyazıya 10.68 saniye eklenir demek. |
 
 `--fix` bu durumda parçaları ayrı ayrı uygular, tek sayı yazmaz.
 
@@ -287,9 +289,9 @@ düşüyor?
 ### 2. Bütün olası kaymaları dener
 
 Altyazı eksi 25 ile artı 25 saniye arasında, saniyenin onda biri adımlarla
-kaydırılır. En iyi sonucun çevresinde yüzde birlik adımlara inilir. Kaba aramada
-"konuşan var" çizelgesi yarım saniye genişletilir, bir iki kare fark eden satır
-başlangıçları doğru eşleşmeyi bozmasın diye.
+kaydırılır. En iyi sonucun çevresinde ellide bir saniye (`0.02 sn`) adımlara inilir.
+Kaba aramada "konuşan var" çizelgesi ±0.2 saniye genişletilir, bir iki kare fark
+eden satır başlangıçları doğru eşleşmeyi bozmasın diye.
 
 ### 3. Çoğu aracı yakalayan tuzağa düşmemeye çalışıyor
 
@@ -313,12 +315,14 @@ Bunlar iki ayrı sorun. Altyazı saniyede 25 kare için hazırlanmışsa ve film
 oynuyorsa hata izledikçe büyür: başta hiç yok, sonda yirmi saniye. Bütün dosyayı
 kaydırmak bunu düzeltmez.
 
-Araç bu yüzden üç kez ölçüyor: başta, ortada, sonda.
+Araç bu yüzden genel örtüşme %90'ın altındayken önce bilinen kare hızı oranlarını
+dener, ardından başta, ortada ve sonda üç kez ölçer:
 
+- bir kare hızı oranı belirgin biçimde iyiyse: kaydırmanın yanında bir hız
+  düzeltmesi de uygular
 - üçü de aynı: tek kaydırma yeter
-- ayrışıyorlar: bilinen kare hızı oranlarını deniyor, biri belirgin biçimde iyiyse
-  kaydırmanın yanında bir hız düzeltmesi de uyguluyor
-- hâlâ belirsiz: yanlış bir değişiklik yazmak yerine bunu söylüyor
+- hız oranı temiz çıkmadan ayrışıyorlarsa: basamaklı kaymayı kontrol eder ya da
+  yanlış bir değişiklik yazmak yerine bunu söylüyor
 
 ### 5. Kayma basamak basamaksa
 
@@ -371,8 +375,9 @@ sub_handyman [VİDEO | --scan DİZİN] [seçenekler]
 
 ### Hangi altyazıyı seçiyor
 
-`Bir Film.mkv` verildiğinde aynı klasörde adı `Bir Film` ile başlayan `.srt`
-dosyalarına bakar. Birden çok varsa Türkçe olanları (`.tr.`, `tr.srt`) öne alır.
+`Bir Film.mkv` verildiğinde aynı klasörde adı `Bir Film` ile başlayıp bir ayırıcı
+(`.`, `_`, `-`, boşluk ya da doğrudan `.srt`) ile devam eden `.srt` dosyalarına
+bakar. Birden çok varsa Türkçe olanları (`.tr.srt` / `*.tr.*`) öne alır.
 Karşılaştırma için İngilizce olanları (`*.en.*`, `*.eng.*`) tercih eder. Yanlış
 olanı seçiyorsa `--sub` ile istediğini söyle.
 
@@ -382,7 +387,7 @@ olanı seçiyorsa `--sub` ile istediğini söyle.
 | --- | --- |
 | `0` | İş yok, altyazı zaten oturuyor |
 | `1` | Kaydırma uygulandı ya da gerekiyordu ama `--fix` verilmedi |
-| `2` | Ölçemedi: altyazı yok, karşılaştıracak bir şey yok, video okunamıyor |
+| `2` | Kullanım hatası ya da ölçemedi: geçersiz seçenek, altyazı yok, karşılaştıracak bir şey yok, video okunamıyor |
 
 Script içinde asıl merak ettiğin şey "her şey yolunda" ile "buna bakmak lazım"
 ayrımı oluyor:
@@ -512,8 +517,8 @@ Arama hızlı. Asıl zamanı videoyu okumak alıyor.
   karşılaştırma her zaman tercih edilir, `--audio` senin açıkça istediğin bir şey.
 - Her koşuda video başına tek altyazı. Klasörde Türkçe dosya varsa onu, yoksa ilk
   `.srt` dosyasını seçer.
-- `.ass` ve `.ssa` dosyaları `--sub` ile ölçülebilir, ama yalnız `.srt` zamanları
-  yazılır.
+- Yalnızca `.srt` ve zaman damgalı `.vtt` dosyaları okunur; yeniden yazma ise
+  yalnızca `.srt` dosyalarına uygulanır (`.ass` ve `.ssa` desteklenmez).
 - Değişken kare hızı olan ve kare düşüren dosyalarda kayma ne kaydırmayla ne hız
   düzeltmesiyle anlatılabilir. Üç ölçüm bunu ortaya çıkarır, gerisi elle iş.
 - Açılışta ya da jenerikte diyalog çok seyrekse oradaki kayma birkaç saniye kalabilir.
@@ -526,11 +531,11 @@ Arama hızlı. Asıl zamanı videoyu okumak alıyor.
 | Ne görüyorsun | Nedeni | Ne yapmalı |
 | --- | --- | --- |
 | `no .srt next to the video` | Altyazının adı farklı ya da başka klasörde | Videonun adını ver ya da `--sub` kullan |
-| `subtitle too short (3 lines)` | Dosya kırpılmış, reklam ya da müzik listesi | `--sub` ile gerçek altyazıyı göster |
+| `subtitle too short (3 cues)` | Dosya kırpılmış, reklam ya da müzik listesi | `--sub` ile gerçek altyazıyı göster |
 | Her filmde `❔` | Sesle karşılaştırmaya düşmüş ve film müzikli | Videonun içinde altyazı izi var mı bak, yoksa metin altyazı bul |
 | Düzelttim, oynatıcı hâlâ geç gösteriyor | Oynatıcı ya da sunucu eski kopyayı gösteriyor | Filmi kapat-aç |
-| `⚠️ checks at the start, middle and end disagree` | Filmin farklı sürümü ya da değişken kare hızı | Uygulama. O sürüme ait altyazıyı bul |
-| `⚠️ timed for a different frame rate` | 23.976, 24 ve 25 karışmış | `--fix` hız düzeltmesini de uygular, sonra son dakikaları kontrol et |
+| `⚠️ the checks at the start, middle and end disagree by …` | Filmin farklı sürümü ya da değişken kare hızı | Uygulama. O sürüme ait altyazıyı bul |
+| `⚠️ the subtitle was probably timed for a different frame rate (…x)` | 23.976, 24 ve 25 karışmış | `--fix` hız düzeltmesini de uygular, sonra son dakikaları kontrol et |
 | `measurement failed: …` | ffmpeg yok, video okunamıyor, ses izi yok | Mesajı oku, `ffmpeg -version` kontrol et |
 | Script JSON'da hata veriyor | `--scan` liste döner, tek dosya nesne döner | Hep `--scan` kullan ya da iki biçimi de ele al |
 
@@ -542,7 +547,7 @@ Emin olamadığında `--fix` vermeden çalıştır. Ölçmek hiçbir şeyi deği
 python3 -m unittest discover -s tests -v
 ```
 
-25 test var. Video ve ffmpeg gerekmiyor. Altyazı dosyası okumayı (UTF-8 imzası,
+34 test var. Video ve ffmpeg gerekmiyor. Altyazı dosyası okumayı (UTF-8 imzası,
 Windows satır sonları, bozuk girdi, iki, üç ve dört ondalıklı zamanlar), zaman
 yazmayı ve sıfırda kırpmayı, bilinen kaymaları kesirli değerler dahil geri
 bulmayı, kare hızı farkını yakalamayı, üç ölçümün birbirini tutmasını, ses

@@ -1,4 +1,4 @@
-# Otomatik etiketler — PR dosyalarına göre (actions/labeler v4 şeması)
+# Otomatik etiketler — PR dosyalarına göre (actions/labeler v5 şeması)
 # Etiket adları repodaki gerçek etiketlerle birebir aynı olmalı.
 docs:
   - changed-files:

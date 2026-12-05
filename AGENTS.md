@@ -21,8 +21,8 @@ Requires Python 3.10+ and `ffmpeg`/`ffprobe` on `PATH`.
 | Real run | `python3 sub_handyman.py "/path/to/movie.mkv"` |
 | JSON for scripts | `python3 sub_handyman.py movie.mkv --json` |
 
-The suite is stdlib `unittest`, not pytest. On this machine run it with
-`/usr/bin/python3.12`; the system default Python has no third-party packages.
+The suite is stdlib `unittest`, not pytest. Any Python 3.10+ interpreter works; on the
+original build machine `/usr/bin/python3.12` was used.
 
 ## Things that break silently
 
@@ -30,16 +30,17 @@ The suite is stdlib `unittest`, not pytest. On this machine run it with
    redirect stdin, otherwise ffmpeg consumes the user's terminal input and the
    process hangs mid-measurement. `test_ffmpeg_never_inherits_stdin` guards this.
 2. **Exit codes are the contract.** `0` = measured or nothing to do, `1` = fix
-   needed or applied, `2` = usage error. `--scan` output is consumed by shell
+   needed or applied, `2` = usage or measurement error. `--scan` output is consumed by shell
    scripts (`|| echo "needs attention"`); changing them breaks users' cron jobs.
 3. **`--fix` writes a `.srt.bak` before touching anything** (`--backup-dir` moves
    where). Never remove or skip that path, including on `--yes`.
-4. **Sub-second speed drift is a known gap.** When regions disagree, the tool
-   reports "timed for a different frame rate" rather than guessing a correction.
-   Do not "fix" the region disagreement by averaging — the honest warning is the
-   feature.
-5. **Report text is bilingual.** UI strings come from `h(...)` and exist in both
-   English and Turkish (`--lang en|tr`). Adding a string means adding both.
+4. **Speed drift and step shifts:** the tool checks common frame-rate ratios and
+   applies speed correction on `--fix` when clear; when regions still disagree
+   without a clean ratio or piecewise fit, it prints the warning rather than
+   guessing by averaging.
+5. **Report text is bilingual.** Help text comes from `h(...)` and report/error UI
+   strings come from `t(...)` in `STRINGS`, in both English and Turkish (`--lang en|tr`).
+   Adding a string means adding both.
 
 ## Docs pair
 
@@ -51,6 +52,6 @@ the behaviour changes.
 
 | Path | What lives there |
 | :--- | :--- |
-| `sub_handyman.py` | parser, ffprobe probing, SRT/ASS/VTT parsing, alignment scan, writers, report |
-| `tests/test_sub_handyman.py` | 25 stdlib unittest cases (parsing, alignment, shifting, ffmpeg stdin guard, report labels) |
-| `assets/readme/` | README images |
+| `sub_handyman.py` | parser (`.srt` and timestamped `.vtt`), ffprobe probing, alignment scan, writers, report |
+| `tests/test_sub_handyman.py` | stdlib unittest cases (parsing, alignment, shifting, piecewise fit, ffmpeg stdin guard, report labels, CLI) |
+| `assets/readme/` | README SVG images |
