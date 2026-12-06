@@ -101,7 +101,7 @@ chmod +x sub_handyman.py
 python3 sub_handyman.py --version
 ```
 
-The last command should print `sub_handyman 1.2.1`. If it does, you are ready.
+The last command should print `sub_handyman 1.3.2`. If it does, you are ready.
 
 If you want to run it from any folder, link it into your PATH:
 
@@ -164,7 +164,7 @@ near the end.
 If all three agree, the subtitle is simply late everywhere and one shift fixes
 the whole film. This is the usual case.
 
-If they differ by more than about a second, the tool adds a `⚠️` line. That means
+If they differ by more than 1.5 seconds, the tool adds a `⚠️` line. That means
 the subtitle is not just late, and a single shift will not help. Do not apply it.
 
 A `?` instead of a number means that part of the film had fewer than ten lines,
@@ -289,7 +289,7 @@ place where somebody talks?
 
 The subtitle is shifted from -25 to +25 seconds in steps of a tenth of a second,
 then refined to two hundredths of a second around the best result. At the coarse
-stage the "somebody is talking" timeline is widened by half a second, so lines
+stage the "somebody is talking" timeline is widened by ±0.2 seconds, so lines
 that start a frame or two apart do not spoil an otherwise correct match.
 
 ### 3. It avoids a trap that catches most tools
@@ -313,13 +313,15 @@ These are two different problems. If the subtitle was timed for 25 frames per
 second and your film runs at 24, the error grows the further you watch: nothing
 at the start, twenty seconds by the end. Sliding the whole file cannot fix that.
 
-That is why the tool measures three times, near the start, the middle and the
+That is why the tool checks common frame-rate ratios first when overall overlap is
+below 90%, and also measures three regions near the start, the middle and the
 end:
 
-- all three agree: one shift is the answer
-- they do not agree: it tries the usual frame-rate ratios and, if one is clearly
-  better, applies a speed correction on top of the shift
-- still unclear: it tells you instead of writing a wrong change
+- a frame-rate ratio fits clearly better: it applies a speed correction on top of
+  the shift
+- all three regions agree: one shift is the answer
+- they disagree without a clean speed ratio: it checks for step-shaped drift or
+  tells you instead of writing a wrong change
 
 ### 5. When the drift comes in steps
 
@@ -373,9 +375,10 @@ sub_handyman [VIDEO | --scan DIR] [options]
 ### Which subtitle it picks
 
 Given `Some Movie.mkv`, it looks in the same folder for `.srt` files whose name
-starts with `Some Movie`. If several are there, Turkish ones win (`.tr.`,
-`tr.srt`). When comparing, it prefers English ones (`*.en.*`, `*.eng.*`). If it
-picks the wrong one, say which you want with `--sub`.
+starts with `Some Movie` followed by a separator (`.`, `_`, `-`, space, or
+`.srt`). If several are there, Turkish ones win (`.tr.srt` / `*.tr.*`). When
+comparing, it prefers English ones (`*.en.*`, `*.eng.*`). If it picks the
+wrong one, say which you want with `--sub`.
 
 ### Exit codes
 
@@ -383,7 +386,7 @@ picks the wrong one, say which you want with `--sub`.
 | --- | --- |
 | `0` | Nothing to do, the subtitle already fits |
 | `1` | A shift was applied, or was needed and `--fix` was not given |
-| `2` | It could not measure: no subtitle, nothing to compare with, unreadable video |
+| `2` | Usage error or could not measure: invalid arguments, no subtitle, nothing to compare with, unreadable video |
 
 That is handy in scripts, where "all fine" and "needs attention" are what you
 actually branch on:
@@ -514,8 +517,8 @@ The search itself is quick. Reading the video is what takes time.
   is always preferred, and `--audio` is something you ask for.
 - One subtitle per video per run. In a folder it picks the Turkish file, or
   otherwise the first `.srt`.
-- `.ass` and `.ssa` files can be measured with `--sub`, but only `.srt` timings
-  are rewritten.
+- Only `.srt` files and timestamped `.vtt` files can be parsed, and only `.srt`
+  timings are rewritten (`.ass` and `.ssa` are not supported).
 - Files with a variable frame rate and dropped frames can go out of step in a way
   that neither a shift nor a speed correction describes. The three checks reveal
   it, and then it is a manual job.
@@ -531,11 +534,11 @@ The search itself is quick. Reading the video is what takes time.
 | What you see | Why | What to do |
 | --- | --- | --- |
 | `no .srt next to the video` | The subtitle has another name, or sits in another folder | Name it after the video, or pass `--sub` |
-| `subtitle too short (3 lines)` | It is a stub, an advert or a track list | Point `--sub` at the real subtitle |
+| `subtitle too short (3 cues)` | It is a stub, an advert or a track list | Point `--sub` at the real subtitle |
 | `❔` on every film | It fell back to the sound and the film is music-heavy | Check whether the video has a subtitle track; if not, find a text subtitle |
 | Fixed, but the player still shows it late | The player or server is showing a cached copy | Close and reopen the film |
-| `⚠️ checks at the start, middle and end disagree` | Different version of the film, or variable frame rate | Do not apply. Find a subtitle for the exact release |
-| `⚠️ timed for a different frame rate` | 23.976, 24 and 25 mixed up | `--fix` applies a speed correction too; check the last minutes afterwards |
+| `⚠️ the checks at the start, middle and end disagree by …` | Different version of the film, or variable frame rate | Do not apply. Find a subtitle for the exact release |
+| `⚠️ the subtitle was probably timed for a different frame rate (…x)` | 23.976, 24 and 25 mixed up | `--fix` applies a speed correction too; check the last minutes afterwards |
 | `measurement failed: …` | ffmpeg missing, video unreadable, no sound track | Read the message, check `ffmpeg -version` |
 | A script breaks on the JSON | `--scan` returns a list, one file returns an object | Always use `--scan`, or handle both |
 
@@ -547,7 +550,7 @@ When in doubt, run without `--fix`. Measuring changes nothing.
 python3 -m unittest discover -s tests -v
 ```
 
-25 tests. No video and no ffmpeg needed. They cover reading subtitle files (byte
+34 tests. No video and no ffmpeg needed. They cover reading subtitle files (byte
 order marks, Windows line endings, broken input, timestamps with two, three or
 four decimals), writing timestamps and clamping them at zero, recovering known
 offsets including fractional ones, spotting a frame-rate difference, the three

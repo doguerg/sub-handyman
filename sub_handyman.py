@@ -1,24 +1,29 @@
 #!/usr/bin/env python3
-"""Altyazı senkron denetleyici.
+"""Sub-handyman — altyazı senkron denetleyici ve düzeltici.
 
-Bir video dosyası ile yanındaki harici altyazının zamanlamasını ölçer; kayma
-varsa tek komutla düzeltir.
+Bir video dosyası ile yanındaki `.srt` altyazının zamanlamasını ölçer; kayma
+varsa yedek alarak düzeltir.
 
-Ölçüm yöntemi: videodaki gömülü altyazı (yoksa ses) referans alınır, aday
-altyazının her repliği referansın konuşma/diyalog maskesine oturtulur. Kayma
--25..+25 sn aralığında taranır, en iyi örtüşme veren değer seçilir. Aynı tarama
-filmin başı/ortası/sonu için ayrı yapılır; bölgeler arası fark varsa bu sabit
-kayma değil hız (fps) sorunudur ve araç bunu ayrıca söyler.
+Ölçüm yöntemi: videodaki gömülü altyazı (yoksa yandaki referans altyazı ya da ses)
+referans alınır, aday altyazının her repliği konuşma maskesine oturtulur. Kayma
+-25..+25 sn aralığında taranır, en iyi örtüşme veren değer seçilir. Bilinen FPS
+oranları denenir ve baş/orta/son bölge tutarlılığı ölçülür; sabit kayma yetmezse
+parçalı kayma (step shifts) hesaplanır.
 
 Kullanım:
-  subtitle_sync.py "<film.mkv>"                # sadece ölç, rapor et
-  subtitle_sync.py "<film.mkv>" --fix          # kaymayı düzelt (yedek alır)
-  subtitle_sync.py "<film.mkv>" --fix --yes    # soru sormadan düzelt
-  subtitle_sync.py --scan <klasör>             # klasördeki tüm filmleri tara
-  subtitle_sync.py "<film.mkv>" --json         # makine okunur çıktı
+  sub_handyman.py "<film.mkv>"                # sadece ölç, rapor et
+  sub_handyman.py "<film.mkv>" --fix          # kaymayı düzelt (yedek alır)
+  sub_handyman.py "<film.mkv>" --fix --yes    # soru sormadan düzelt
+  sub_handyman.py "<film.mkv>" --sub alt.srt  # belirli altyazıyı ölç
+  sub_handyman.py "<film.mkv>" --audio        # sesi referans al
+  sub_handyman.py --scan <klasör>             # klasördeki tüm videoları tara
+  sub_handyman.py "<film.mkv>" --backup-dir D # .bak dosyalarını D dizinine koy
+  sub_handyman.py "<film.mkv>" --lang tr      # rapor dili (en | tr)
+  sub_handyman.py "<film.mkv>" --json         # makine okunur JSON çıktı
+  sub_handyman.py --version                   # sürümü yazdır
 
 Çıkış kodları: 0 ölçüm/gerek yok, 1 düzeltme yapıldı (veya yapılması gerekiyor
-ama --fix yok), 2 ölçüm yapılamadı.
+ama --fix yok), 2 kullanım ya da ölçüm hatası.
 """
 from __future__ import annotations
 
@@ -31,7 +36,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "1.3.1"
+__version__ = "1.3.2"
 
 # ---------------------------------------------------------------- i18n
 # CLI metinleri iki dilli. Varsayılan İngilizce; SUB_HANDYMAN_LANG=tr ya da
@@ -79,6 +84,13 @@ STRINGS = {
     "low_conf": {"en": "    not sure: the two files do not line up well, look before changing anything",
                  "tr": "    emin değil: iki dosya iyi örtüşmüyor, değiştirmeden önce kontrol et"},
     "measure_error": {"en": "measurement failed: {err}", "tr": "ölçüm hatası: {err}"},
+    "cmd_failed": {"en": "command failed: {cmd}", "tr": "komut başarısız: {cmd}"},
+    "audio_scan_failed": {"en": "could not scan audio: {msg}", "tr": "ses taranamadı: {msg}"},
+    "unknown_error": {"en": "unknown error", "tr": "bilinmeyen hata"},
+    "duration_missing": {"en": "could not read video duration (duration=N/A)",
+                         "tr": "video süresi okunamadı (duration=N/A)"},
+    "scan_sub_conflict": {"en": "--sub cannot be combined with multi-video --scan",
+                          "tr": "--sub çoklu video tarayan --scan ile birlikte kullanılamaz"},
     "no_videos": {"en": "no video files found", "tr": "klasörde video bulunamadı"},
     "need_target": {"en": "give a video file, or --scan DIR",
                     "tr": "bir video dosyası ya da --scan DİZİN ver"},
@@ -144,14 +156,14 @@ def parse_srt(path: Path) -> list[tuple[float, float]]:
 
 
 # ------------------------------------------------------------- ffmpeg/ffprobe
-def _run(cmd: list[str], binary: bool = False):
+def _run(cmd: list[str]) -> str:
     # stdin=DEVNULL şart: ffmpeg stdin'i okur ve `--fix` onayına boruyla gelen
     # cevabı (yes | sub_handyman --fix) yutup onayı sessizce iptal ettirir
     p = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL)
     if p.returncode != 0:
         raise RuntimeError((p.stderr or b"").decode("utf-8", "replace")[:400].strip()
-                           or f"komut başarısız: {' '.join(cmd[:3])}")
-    return p.stdout if binary else p.stdout.decode("utf-8", "replace")
+                           or t("cmd_failed", cmd=" ".join(cmd[:3])))
+    return p.stdout.decode("utf-8", "replace")
 
 
 def probe_streams(video: Path) -> list[dict]:
@@ -213,7 +225,8 @@ def audio_speech_intervals(video: Path, duration: float,
                         "-f", "null", "-"], capture_output=True, stdin=subprocess.DEVNULL)
     log = (p.stderr or b"").decode("utf-8", "replace")
     if p.returncode != 0:
-        raise RuntimeError("ses taranamadı: " + (log.strip().splitlines() or ["bilinmeyen hata"])[-1][:200])
+        last_line = (log.strip().splitlines() or [t("unknown_error")])[-1][:200]
+        raise RuntimeError(t("audio_scan_failed", msg=last_line))
     return parse_silencedetect(log, duration)
 
 
@@ -421,19 +434,16 @@ def fit_parts(cues, fine: list[int], cum: list[int], step: float) -> dict | None
             scores = [_cue_offset_score(cues[i], fine, o, step) for o in offs]
             j = max(range(len(offs)), key=lambda k: (scores[k], -abs(offs[k] - w["offset"])))
             deltas[i] = offs[j]
-    # güvenlik: hiçbir replik kaymasız kalmamalı (ilk parça zayıf çıkarsa)
-    fallback = strong[0]["offset"]
-    final: list[float] = [d if d is not None else fallback for d in deltas]
+    final: list[float] = [d if d is not None else offs[0] for d in deltas]
 
+    # tüm replikleri (zayıf parçalar dahil) baştan sona çalıştır; sum(lines) == len(cues)
     out = []
-    for s in strong:
-        offset = deltas[s["from"]]
+    for idx, offset in enumerate(final):
         if out and abs(out[-1]["offset"] - offset) < 0.05:
-            out[-1]["lines"] += s["to"] - s["from"] + 1
-            continue
-        out.append({"from": round(cues[s["from"]][0], 2), "offset": offset,
-                    "lines": s["to"] - s["from"] + 1})
-    f1, prec = _f1(cues, cum, step, 0.0, deltas=final)
+            out[-1]["lines"] += 1
+        else:
+            out.append({"from": round(cues[idx][0], 2), "offset": offset, "lines": 1})
+    f1, prec = _f1(cues, cum, step, 0.0, ref_cum=fine, deltas=final)
     return {"parts": out, "deltas": final, "overlap": prec, "balance": f1}
 
 
@@ -446,7 +456,7 @@ def measure(cues, ref, ref_end: float) -> dict:
     else:
         intervals = ref
     raw = _mask_from_cues(intervals, ref_end, step)
-    cum = _prefix(_dilate(raw, 2))          # 0.2 sn tolerans
+    cum = _prefix(_dilate(raw, 2))          # ±0.2 sn tolerans
     fine = _prefix(raw)
 
     def locate(cs, span=COARSE_RANGE):
@@ -461,8 +471,6 @@ def measure(cues, ref, ref_end: float) -> dict:
     # sabit kayma yetmiyorsa fps uyuşmazlığı olabilir: bilinen oranları dene
     if f1 < 0.90 and prec < 0.90:
         for cand in FPS_SCALES:
-            if cand == 1.0:
-                continue
             c_sh, (c_f1, c_prec) = locate(_scale_cues(cues, cand))
             if c_f1 > f1 + 0.05:
                 f1, prec, shift, scale = c_f1, c_prec, c_sh, cand
@@ -472,8 +480,8 @@ def measure(cues, ref, ref_end: float) -> dict:
     # bölgesel tutarlılık: sabit kaymada her bölge aynı değeri vermeli
     regions = []
     if cues:
-        total = max(b for _, b in cues)
         cs = _scale_cues(cues, scale)
+        total = max(b for _, b in cs)
         for i in range(REGION_COUNT):
             lo, hi = total * i / REGION_COUNT, total * (i + 1) / REGION_COUNT
             sub = [c for c in cs if lo <= c[0] < hi]
@@ -509,6 +517,20 @@ def measure(cues, ref, ref_end: float) -> dict:
 
 
 # ------------------------------------------------------------------- yazma
+def _backup_path(path: Path, backup_dir: Path | None) -> Path:
+    if not backup_dir:
+        return Path(str(path) + ".bak")
+    cand = backup_dir / (path.name + ".bak")
+    if cand.exists():
+        stem = f"{path.parent.name}__{path.name}" if path.parent.name else path.name
+        cand = backup_dir / (stem + ".bak")
+        n = 1
+        while cand.exists():
+            cand = backup_dir / f"{stem}.{n}.bak"
+            n += 1
+    return cand
+
+
 def shift_srt(path: Path, delta: float, backup_dir: Path | None = None,
               scale: float = 1.0, deltas: list[float] | None = None) -> Path:
     """`deltas` verilirse her replik kendi kaymasıyla yazılır (parçalı kayma)."""
@@ -518,7 +540,7 @@ def shift_srt(path: Path, delta: float, backup_dir: Path | None = None,
         text = raw.decode("utf-8-sig")
         encoding = "utf-8"
     except UnicodeDecodeError:
-        # CP1254 (Türkçe Windows) altyazılar yaygın; parse bunları zaten okur
+        # UTF-8 geçersizse CP1254 (Türkçe Windows) kodlaması dene
         text = raw.decode("cp1254", errors="replace")
         encoding = "cp1254"
         bom = False
@@ -530,10 +552,16 @@ def shift_srt(path: Path, delta: float, backup_dir: Path | None = None,
         if not m:
             out.append(line)
             continue
+        orig_a = _ts_to_sec(TS_RE.search(m.group(2)))
+        orig_b = _ts_to_sec(TS_RE.search(m.group(4)))
+        if orig_b <= orig_a:
+            # parse_srt() bozuk replikleri atlar; deltas indeksinin kaymaması için atla
+            out.append(line)
+            continue
         d = deltas[cue_no] if deltas is not None and cue_no < len(deltas) else delta
         cue_no += 1
-        a = _ts_to_sec(TS_RE.search(m.group(2))) * scale + d
-        b = _ts_to_sec(TS_RE.search(m.group(4))) * scale + d
+        a = orig_a * scale + d
+        b = orig_b * scale + d
         length = max(0.2, b - a)
         if a < 0:
             # sıfırın önüne taşan replik: süresi korunur, sıfıra yaslanır
@@ -541,25 +569,22 @@ def shift_srt(path: Path, delta: float, backup_dir: Path | None = None,
         else:
             b = max(b, a + 0.2)
         out.append(m.group(1) + _fmt_ts(a) + m.group(3) + _fmt_ts(b) + m.group(5))
-    new = "\n".join(out).encode(encoding)
+    new = "\n".join(out).encode(encoding, errors="replace")
     if bom:
         new = b"\xef\xbb\xbf" + new
-    bak = (backup_dir / (path.name + ".bak")) if backup_dir else Path(str(path) + ".bak")
+    bak = _backup_path(path, backup_dir)
     bak.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(path, bak)
     path.write_bytes(new)
-    return path
-
-
-def _shift_ts(ts: str, delta: float) -> str:
-    return _fmt_ts(max(0.0, _ts_to_sec(TS_RE.search(ts)) + delta))
+    return bak
 
 
 def _fmt_ts(t: float) -> str:
-    h, rem = divmod(t, 3600)
+    total_ms = int(round(max(0.0, t) * 1000))
+    sec_total, ms = divmod(total_ms, 1000)
+    h, rem = divmod(sec_total, 3600)
     mi, s = divmod(rem, 60)
-    ms = min(999, int(round((s - int(s)) * 1000)))
-    return f"{int(h):02d}:{int(mi):02d}:{int(s):02d},{ms:03d}"
+    return f"{h:02d}:{mi:02d}:{s:02d},{ms:03d}"
 
 
 # ------------------------------------------------------------ film bulma
@@ -571,13 +596,18 @@ def _sibling_srts(video: Path) -> list[Path]:
         items = list(video.parent.iterdir())
     except OSError:
         return []
-    return sorted(p for p in items
-                  if p.is_file() and p.suffix.lower() == ".srt" and p.name.startswith(stem))
+    out = []
+    for p in items:
+        if not (p.is_file() and p.suffix.lower() == ".srt"):
+            continue
+        if p.name.startswith(stem) and len(p.name) > len(stem) and p.name[len(stem)] in "._- ":
+            out.append(p)
+    return sorted(out)
 
 
 def find_subtitle(video: Path) -> Path | None:
     cands = _sibling_srts(video)
-    pref = [c for c in cands if re.search(r"\.tr(\.|\.srt$)", c.name, re.I)]
+    pref = [c for c in cands if re.search(r"\.tr\.", c.name, re.I)]
     return (pref or cands or [None])[0]
 
 
@@ -586,7 +616,7 @@ def find_reference_subtitle(video: Path, exclude: Path | None = None) -> Path | 
     for c in _sibling_srts(video):
         if exclude and c.resolve() == exclude.resolve():
             continue
-        if re.search(r"[._](en|eng)\b", c.name, re.I) or re.search(r"\.en\.", c.name, re.I):
+        if re.search(r"[._](en|eng)\b", c.name, re.I):
             return c
     return None
 
@@ -622,62 +652,64 @@ def analyze(video: Path, sub: Path | None, use_audio: bool) -> dict:
 
     tmp = None
     m = None
-    if pick and not use_audio:
-        import tempfile
-        fd, tmp_name = tempfile.mkstemp(prefix="sub_handyman_ref_", suffix=".srt")
-        os.close(fd)
-        tmp = Path(tmp_name)
-        try:
-            extract_embedded_srt(video, pick["index"], tmp)
-            ref_cues = parse_srt(tmp)
-            if len(ref_cues) < 20:
-                raise RuntimeError(t("ref_too_short"))
-            ref_end = max(b for _, b in ref_cues) + 30
-            m = measure(cues, ref_cues, ref_end)
-            m["compared_with"] = t("emb_method", i=pick["index"])
-        except Exception:
-            pick = None
-    if m is None and not use_audio:
-        ref = find_reference_subtitle(video, exclude=sub)
-        if ref:
+    try:
+        if pick and not use_audio:
+            import tempfile
+            fd, tmp_name = tempfile.mkstemp(prefix="sub_handyman_ref_", suffix=".srt")
+            os.close(fd)
+            tmp = Path(tmp_name)
             try:
-                ref_cues = parse_srt(ref)
+                extract_embedded_srt(video, pick["index"], tmp)
+                ref_cues = parse_srt(tmp)
                 if len(ref_cues) < 20:
                     raise RuntimeError(t("ref_too_short"))
-                m = measure(cues, ref_cues, max(b for _, b in ref_cues) + 30)
-                m["compared_with"] = t("sib_method", name=ref.name)
+                ref_end = max(b for _, b in ref_cues) + 30
+                m = measure(cues, ref_cues, ref_end)
+                m["compared_with"] = t("emb_method", i=pick["index"])
             except Exception:
-                m = None
-    if m is None:
-        dur_raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                        "-of", "default=nw=1", str(video)])
-        dur_match = re.search(r"duration=([\d.]+)", dur_raw)
-        if not dur_match:
-            raise RuntimeError("video süresi okunamadı (duration=N/A)")
-        dur = float(dur_match.group(1))
-        intervals = audio_speech_intervals(video, dur)
-        m = measure(cues, ("audio", intervals), dur)
-        m["compared_with"] = t("audio_method")
+                pick = None
+        if m is None and not use_audio:
+            ref = find_reference_subtitle(video, exclude=sub)
+            if ref:
+                try:
+                    ref_cues = parse_srt(ref)
+                    if len(ref_cues) < 20:
+                        raise RuntimeError(t("ref_too_short"))
+                    m = measure(cues, ref_cues, max(b for _, b in ref_cues) + 30)
+                    m["compared_with"] = t("sib_method", name=ref.name)
+                except Exception:
+                    m = None
+        if m is None:
+            dur_raw = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                            "-of", "default=nw=1", str(video)])
+            dur_match = re.search(r"duration=([\d.]+)", dur_raw)
+            if not dur_match:
+                raise RuntimeError(t("duration_missing"))
+            dur = float(dur_match.group(1))
+            intervals = audio_speech_intervals(video, dur)
+            m = measure(cues, ("audio", intervals), dur)
+            m["compared_with"] = t("audio_method")
 
-    parts = m.get("parts")
-    m.update({
-        "video": str(video),
-        "subtitle": str(sub),
-        "lines": len(cues),
-        "needs_fix": (m["overlap"] >= THRESH_LOW
-                      and (bool(parts)
-                           or abs(m["offset"]) >= MIN_DELTA
-                           or abs(m["speed"] - 1.0) > 0.002)),
-        "aligned": (not parts and m["overlap"] >= THRESH_OK and abs(m["offset"]) < MIN_DELTA
-                    and abs(m["speed"] - 1.0) <= 0.002),
-    })
-    if abs(m["speed"] - 1.0) > 0.002:
-        m["warning"] = t("warn_scale", scale=m["speed"])
-    elif m["checks_apart"] is not None and m["checks_apart"] > 1.5 and not parts:
-        m["warning"] = t("warn_region", spread=m["checks_apart"])
-    if tmp and tmp.exists():
-        tmp.unlink(missing_ok=True)
-    return m
+        parts = m.get("parts")
+        m.update({
+            "video": str(video),
+            "subtitle": str(sub),
+            "lines": len(cues),
+            "needs_fix": (m["overlap"] >= THRESH_LOW
+                          and (bool(parts)
+                               or abs(m["offset"]) >= MIN_DELTA
+                               or abs(m["speed"] - 1.0) > 0.002)),
+            "aligned": (not parts and m["overlap"] >= THRESH_OK and abs(m["offset"]) < MIN_DELTA
+                        and abs(m["speed"] - 1.0) <= 0.002),
+        })
+        if abs(m["speed"] - 1.0) > 0.002:
+            m["warning"] = t("warn_scale", scale=m["speed"])
+        elif m["checks_apart"] is not None and m["checks_apart"] > 1.5 and not parts:
+            m["warning"] = t("warn_region", spread=m["checks_apart"])
+        return m
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def _mmss(sec: float) -> str:
@@ -789,12 +821,17 @@ def main() -> int:
     if not targets:
         print(t("no_videos"))
         return 2
+    if args.sub and (args.scan or len(targets) > 1):
+        print(t("scan_sub_conflict"), file=sys.stderr)
+        return 2
 
+    sub_path = Path(args.sub).expanduser() if args.sub else None
+    bak_dir = Path(args.backup_dir).expanduser() if args.backup_dir else None
     results, worst = [], 0
     for v in targets:
         try:
-            r = analyze(v, Path(args.sub) if args.sub else None, args.audio)
-        except Exception as e:  # ölçüm yapılamadı
+            r = analyze(v, sub_path, args.audio)
+        except Exception as e:
             r = {"video": str(v), "error": t("measure_error", err=e)}
         results.append(r)
 
@@ -809,23 +846,32 @@ def main() -> int:
                     try:
                         prompt = (t("confirm_steps", n=len(r["parts"])) if r.get("parts")
                                   else t("confirm", shift=r["offset"]))
-                        ans = input(prompt).strip().lower()
-                        go = ans.startswith(STRINGS["yes"].get(LANG, ("y",))[0])
+                        if args.json:
+                            sys.stderr.write(prompt)
+                            sys.stderr.flush()
+                            line = sys.stdin.readline()
+                            if not line:
+                                raise EOFError
+                            ans = line.strip().lower()
+                        else:
+                            ans = input(prompt).strip().lower()
+                        go = ans in STRINGS["yes"].get(LANG, STRINGS["yes"]["en"])
                     except EOFError:
                         go = False
                 if go:
-                    bak_dir = Path(args.backup_dir) if args.backup_dir else None
                     # parçalı kaymada her repliğin kendi değeri var
                     deltas = _deltas_from_parts(r["parts"]) if r.get("parts") else None
-                    shift_srt(Path(r["subtitle"]), float(r["offset"]), bak_dir,
-                              float(r.get("speed", 1.0)), deltas=deltas)
-                    bak_path = (bak_dir / (Path(r["subtitle"]).name + ".bak")) if bak_dir \
-                        else Path(str(r["subtitle"]) + ".bak")
+                    bak_path = shift_srt(
+                        Path(r["subtitle"]),
+                        float(r["offset"]),
+                        bak_dir,
+                        float(r.get("speed", 1.0)),
+                        deltas=deltas,
+                    )
                     r["applied"] = True
                     r["backup"] = str(bak_path)
                     if not args.json:
                         print(t("applied", path=bak_path))
-                    worst = 1
         elif r.get("error"):
             worst = max(worst, 2)
 

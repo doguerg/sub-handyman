@@ -98,7 +98,7 @@ class SubprocessTests(unittest.TestCase):
 
         with mock.patch("subprocess.run") as run:
             run.return_value = mock.Mock(returncode=0, stdout=b"")
-            ss._run(["ffprobe", "-version"], binary=True)
+            ss._run(["ffprobe", "-version"])
         self.assertIs(run.call_args.kwargs.get("stdin"), ss.subprocess.DEVNULL)
 
         with mock.patch("subprocess.run") as run:
@@ -129,10 +129,12 @@ class SilenceDetectTests(unittest.TestCase):
 
 
 class ShiftTests(unittest.TestCase):
-    def test_shift_ts_formats_and_clamps(self):
-        self.assertEqual(ss._shift_ts("00:00:01,000", 2.5), "00:00:03,500")
-        self.assertEqual(ss._shift_ts("00:00:01,000", -5.0), "00:00:00,000")
-        self.assertEqual(ss._shift_ts("01:59:59,900", 0.2), "02:00:00,100")
+    def test_fmt_ts_formats_clamps_and_carries_ms(self):
+        self.assertEqual(ss._fmt_ts(3.5), "00:00:03,500")
+        self.assertEqual(ss._fmt_ts(-4.0), "00:00:00,000")
+        self.assertEqual(ss._fmt_ts(59.9999), "00:01:00,000")
+        self.assertEqual(ss._fmt_ts(1.9996), "00:00:02,000")
+        self.assertEqual(ss._fmt_ts(7199.9 + 0.2), "02:00:00,100")
 
     def test_shift_srt_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
@@ -155,18 +157,17 @@ class ShiftTests(unittest.TestCase):
             after = ss.parse_srt(p)
         # sıfıra yaslanan replik süresini korumalı, 0.2 sn'ye çökmemeli
         self.assertAlmostEqual(after[0][0], 0.0, places=2)
-        self.assertAlmostEqual(after[0][1] - after[0][0], (before[0][1] - before[0][0]) - 30.0 + 30.0,
-                               places=2)
+        self.assertAlmostEqual(after[0][1] - after[0][0], before[0][1] - before[0][0], places=2)
         self.assertGreater(after[0][1] - after[0][0], 2.0)
 
-    def test_shift_srt_reads_cp1254_and_keeps_text(self):
+    def test_shift_srt_reads_cp1254_and_unmapped_byte(self):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
             p = td / "w.tr.srt"
-            body = "1\n00:00:02,000 --> 00:00:04,000\nGüneşli bir gün.\n"
-            p.write_bytes(body.encode("cp1254"))
+            body = b"1\n00:00:02,000 --> 00:00:04,000\nG\xfcne\xfeli bir g\xfcn.\x81\n"
+            p.write_bytes(body)
             ss.shift_srt(p, 1.0, td / "bak")
-            text = p.read_bytes().decode("cp1254")
+            text = p.read_bytes().decode("cp1254", errors="replace")
         self.assertIn("Güneşli bir gün.", text)
         self.assertIn("00:00:03,000 --> 00:00:05,000", text)
 
@@ -179,6 +180,33 @@ class ShiftTests(unittest.TestCase):
             self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
             self.assertIn("Merhaba.".encode(), raw)
 
+    def test_shift_srt_keeps_delta_alignment_on_corrupt_cue(self):
+        bad_srt = (
+            "1\n00:00:01,000 --> 00:00:02,000\nFirst.\n\n"
+            "2\n00:00:05,000 --> 00:00:04,000\nReversed corrupt cue.\n\n"
+            "3\n00:00:08,000 --> 00:00:09,000\nThird.\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            p = write_srt(td, "bad.srt", bad_srt)
+            self.assertEqual(len(ss.parse_srt(p)), 2)
+            ss.shift_srt(p, 0.0, deltas=[1.0, 5.0])
+            shifted = ss.parse_srt(p)
+        self.assertAlmostEqual(shifted[0][0], 2.0, places=2)
+        self.assertAlmostEqual(shifted[1][0], 13.0, places=2)
+
+    def test_backup_dir_avoids_overwriting_same_name(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            d1, d2, bak = td / "ep1", td / "ep2", td / "bak"
+            d1.mkdir(); d2.mkdir()
+            p1 = write_srt(d1, "sub.srt", SRT_SAMPLE)
+            p2 = write_srt(d2, "sub.srt", SRT_SAMPLE)
+            b1 = ss.shift_srt(p1, 1.0, bak)
+            b2 = ss.shift_srt(p2, 2.0, bak)
+            self.assertNotEqual(b1, b2)
+            self.assertTrue(b1.exists() and b2.exists())
+
 
 class PartTests(unittest.TestCase):
     """Altyazı farklı kesilmiş bir yayına göre hazırlanmışsa kayma basamaklıdır."""
@@ -186,7 +214,7 @@ class PartTests(unittest.TestCase):
     @staticmethod
     def _stepped(ref, cuts, deltas):
         def d(t):
-            return deltas[sum(1 for c in cuts if t >= c) - 1] if cuts else deltas[0]
+            return deltas[sum(1 for c in cuts if t >= c)] if cuts else deltas[0]
         return [(a + d(a), b + d(a)) for a, b in ref]
 
     def test_step_shifts_are_found(self):
@@ -196,9 +224,20 @@ class PartTests(unittest.TestCase):
         res = ss.measure(cand, ref, max(b for _, b in ref) + 30)
         self.assertIn("parts", res)
         self.assertGreaterEqual(len(res["parts"]), 3)
+        self.assertEqual(sum(p["lines"] for p in res["parts"]), len(cand))
         self.assertGreater(res["overlap"], 0.9)
         # tek kaymayla ne kadar kalındığı raporda karşılaştırma için duruyor
         self.assertLess(res["overlap_one_value"], res["overlap"])
+
+    def test_fit_parts_preserves_weak_edge_line_counts(self):
+        # İlk 5 replik ayrı izole (zayıf parça), ardından iki güçlü basamaklı bölge
+        ref = make_cues(start=5.0, count=300, seed=17)
+        cuts = [ref[5][0] - 1.0, ref[150][0]]
+        cand = self._stepped(ref, cuts, [2.0, 8.0, 16.0])
+        res = ss.measure(cand, ref, max(b for _, b in ref) + 40)
+        self.assertIn("parts", res)
+        self.assertEqual(sum(p["lines"] for p in res["parts"]), len(cand))
+        self.assertEqual(len(ss._deltas_from_parts(res["parts"])), len(cand))
 
     def test_constant_shift_gets_no_parts(self):
         ref = make_cues(count=500, seed=4)
@@ -276,6 +315,16 @@ class DiscoveryTests(unittest.TestCase):
             video.write_bytes(b"")
             self.assertEqual(ss.find_subtitle(video), tr)
 
+    def test_find_subtitle_avoids_prefix_collision(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            write_srt(td, "Episode 10.tr.srt", SRT_SAMPLE)
+            ep1 = td / "Episode 1.mkv"
+            ep1.write_bytes(b"")
+            self.assertIsNone(ss.find_subtitle(ep1))
+            s1 = write_srt(td, "Episode 1.tr.srt", SRT_SAMPLE)
+            self.assertEqual(ss.find_subtitle(ep1), s1)
+
     def test_find_reference_subtitle_skips_excluded(self):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
@@ -302,6 +351,110 @@ class DiscoveryTests(unittest.TestCase):
             (td / "c.nfo").write_bytes(b"")
             names = sorted(p.name for p in ss.find_videos(td))
             self.assertEqual(names, ["a.mkv", "b.mp4"])
+
+
+class CLIRegressionTests(unittest.TestCase):
+    def test_scan_fix_preserves_exit_code_2_after_error(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            v1 = td / "a.mkv"; v1.write_bytes(b"")
+            v2 = td / "b.mkv"; v2.write_bytes(b"")
+            sub2 = write_srt(td, "b.tr.srt", SRT_SAMPLE)
+
+            def fake_analyze(v, _sub, _audio):
+                if v == v1:
+                    raise RuntimeError("boom")
+                return {
+                    "video": str(v), "subtitle": str(sub2), "lines": 3,
+                    "offset": -2.0, "overlap": 0.95, "balance": 0.9,
+                    "overlap_unchanged": 0.5, "speed": 1.0, "checks": [-2.0, -2.0, -2.0],
+                    "checks_apart": 0.0, "compared_with": "audio", "needs_fix": True, "aligned": False,
+                }
+
+            buf = io.StringIO()
+            with mock.patch.object(sys, "argv", ["sub_handyman", "--scan", str(td), "--fix", "--yes", "--json"]), \
+                 mock.patch.object(ss, "analyze", side_effect=fake_analyze), \
+                 redirect_stdout(buf):
+                rc = ss.main()
+            self.assertEqual(rc, 2)
+            data = ss.json.loads(buf.getvalue())
+            self.assertEqual(len(data), 2)
+            self.assertIn("error", data[0])
+            self.assertTrue(data[1].get("applied"))
+
+    def test_scan_rejects_sub_flag(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            (td / "a.mkv").write_bytes(b"")
+            sub = write_srt(td, "x.srt", SRT_SAMPLE)
+            with mock.patch.object(sys, "argv", ["sub_handyman", "--scan", str(td), "--sub", str(sub)]):
+                rc = ss.main()
+            self.assertEqual(rc, 2)
+
+    def test_json_fix_confirmation_writes_prompt_to_stderr_not_stdout(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            v = td / "a.mkv"; v.write_bytes(b"")
+            sub = write_srt(td, "a.tr.srt", SRT_SAMPLE)
+            res_ok = {
+                "video": str(v), "subtitle": str(sub), "lines": 3,
+                "offset": 1.0, "overlap": 0.95, "balance": 0.9,
+                "overlap_unchanged": 0.5, "speed": 1.0, "checks": [1.0, 1.0, 1.0],
+                "checks_apart": 0.0, "compared_with": "audio", "needs_fix": True, "aligned": False,
+            }
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(sys, "argv", ["sub_handyman", str(v), "--fix", "--json"]), \
+                 mock.patch.object(ss, "analyze", return_value=res_ok), \
+                 mock.patch.object(sys, "stdin", io.StringIO("error\n")), \
+                 redirect_stdout(out), redirect_stderr(err):
+                rc = ss.main()
+            self.assertEqual(rc, 1)
+            payload = ss.json.loads(out.getvalue())
+            self.assertNotIn("applied", payload)  # "error" must NOT confirm
+            self.assertIn("[y/N]", err.getvalue())
+
+    def test_analyze_cleans_up_temp_file_on_failure(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            v = td / "m.mkv"; v.write_bytes(b"")
+            cues = make_cues(count=25)
+            lines = []
+            for idx, (a, b) in enumerate(cues, 1):
+                lines.append(f"{idx}\n{ss._fmt_ts(a)} --> {ss._fmt_ts(b)}\nLine {idx}\n")
+            write_srt(td, "m.tr.srt", "\n".join(lines))
+
+            created_tmps = []
+            orig_mkstemp = __import__("tempfile").mkstemp
+
+            def spy_mkstemp(*args, **kwargs):
+                fd, name = orig_mkstemp(*args, **kwargs)
+                created_tmps.append(Path(name))
+                return fd, name
+
+            with mock.patch("tempfile.mkstemp", side_effect=spy_mkstemp), \
+                 mock.patch.object(ss, "probe_streams", return_value=[{"index": 2, "codec_type": "subtitle", "codec_name": "srt"}]), \
+                 mock.patch.object(ss, "extract_embedded_srt", side_effect=RuntimeError("extract fail")), \
+                 mock.patch.object(ss, "_run", return_value="duration=N/A"):
+                with self.assertRaises(RuntimeError) as ctx:
+                    ss.analyze(v, None, False)
+            self.assertIn("duration=N/A", str(ctx.exception))
+            self.assertTrue(created_tmps and not any(p.exists() for p in created_tmps))
+
+    def test_bilingual_error_messages_respect_lang(self):
+        ss.LANG = "en"
+        self.assertTrue(ss.t("cmd_failed", cmd="ffmpeg").startswith("command failed"))
+        self.assertTrue(ss.t("audio_scan_failed", msg="x").startswith("could not scan audio"))
+        self.assertIn("could not read video duration", ss.t("duration_missing"))
 
 
 if __name__ == "__main__":
