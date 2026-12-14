@@ -508,6 +508,11 @@ Raspberry Pi 5 (8 GB, NVMe) ve 15 GB'lık bir 4K dosyayla ölçüldü:
 
 Arama hızlı. Asıl zamanı videoyu okumak alıyor.
 
+Ses taranırken terminale tek satırlık bir ilerleme yazılır
+(`    ses taranıyor:  42%`). Bir sonraki satırda silinir, rapor temiz kalır; yalnız
+çıktı bir terminale gidiyorsa basılır: boruyla gelen çıktı, cron işleri ve testler
+bu satırı hiç görmez.
+
 ## Yapamadıkları
 
 - Zamanlamayı düzeltir, çeviriyi değil. Kötü çeviri kötü kalır.

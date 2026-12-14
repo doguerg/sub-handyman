@@ -36,7 +36,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "1.3.2"
+__version__ = "1.3.3"
 
 # ---------------------------------------------------------------- i18n
 # CLI metinleri iki dilli. Varsayılan İngilizce; SUB_HANDYMAN_LANG=tr ya da
@@ -83,6 +83,8 @@ STRINGS = {
                      "tr": "    kontroller (baş/orta/son): {regions}"},
     "low_conf": {"en": "    not sure: the two files do not line up well, look before changing anything",
                  "tr": "    emin değil: iki dosya iyi örtüşmüyor, değiştirmeden önce kontrol et"},
+    "scan_progress": {"en": "    scanning the sound: {pct:3d}%",
+                      "tr": "    ses taranıyor: {pct:3d}%"},
     "measure_error": {"en": "measurement failed: {err}", "tr": "ölçüm hatası: {err}"},
     "cmd_failed": {"en": "command failed: {cmd}", "tr": "komut başarısız: {cmd}"},
     "audio_scan_failed": {"en": "could not scan audio: {msg}", "tr": "ses taranamadı: {msg}"},
@@ -219,12 +221,48 @@ def audio_speech_intervals(video: Path, duration: float,
     """Sesi ffmpeg silencedetect ile tarayıp konuşma aralıklarını çıkarır.
 
     numpy bağımlılığı yok: sessizlik aralıklarının tümleyeni konuşmadır.
+
+    Tarama uzun filmde dakikalar sürer (2 saatlik dosyada ~70 saniye). Bu yüzden
+    ffmpeg'in `-progress` çıktısı okunur ve terminale bağlıysa tek satırlık yüzde
+    gösterilir. Boru, cron ve testlerde `stderr` bir tty olmadığı için hiçbir şey
+    basılmaz: çıktı kirlenmez.
     """
-    p = subprocess.run(["ffmpeg", "-v", "info", "-nostats", "-i", str(video), "-map", "0:a:0",
-                        "-af", f"silencedetect=noise={noise_db}dB:d={min_silence}",
-                        "-f", "null", "-"], capture_output=True, stdin=subprocess.DEVNULL)
-    log = (p.stderr or b"").decode("utf-8", "replace")
-    if p.returncode != 0:
+    import threading
+
+    show = sys.stderr.isatty()
+    cmd = ["ffmpeg", "-v", "info", "-nostats", "-progress", "pipe:1",
+           "-i", str(video), "-map", "0:a:0",
+           "-af", f"silencedetect=noise={noise_db}dB:d={min_silence}",
+           "-f", "null", "-"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            stdin=subprocess.DEVNULL)
+
+    def _progress() -> None:
+        if not show or duration <= 0:
+            return
+        for raw in proc.stdout:                      # type: ignore[union-attr]
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("out_time_us="):
+                continue
+            try:
+                done = int(line.split("=", 1)[1]) / 1_000_000
+            except ValueError:
+                continue
+            pct = min(100, max(0, int(done / duration * 100)))
+            sys.stderr.write("\r" + t("scan_progress", pct=pct) + "   ")
+            sys.stderr.flush()
+
+    watcher = threading.Thread(target=_progress, daemon=True)
+    watcher.start()
+    err = b"".join(proc.stderr) if proc.stderr is not None else b""
+    proc.wait()
+    watcher.join(timeout=5)
+    if show:
+        sys.stderr.write("\r" + " " * 40 + "\r")
+        sys.stderr.flush()
+
+    log = err.decode("utf-8", "replace")
+    if proc.returncode != 0:
         last_line = (log.strip().splitlines() or [t("unknown_error")])[-1][:200]
         raise RuntimeError(t("audio_scan_failed", msg=last_line))
     return parse_silencedetect(log, duration)
