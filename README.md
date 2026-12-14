@@ -374,11 +374,17 @@ sub_handyman [VIDEO | --scan DIR] [options]
 
 ### Which subtitle it picks
 
-Given `Some Movie.mkv`, it looks in the same folder for `.srt` files whose name
-starts with `Some Movie` followed by a separator (`.`, `_`, `-`, space, or
-`.srt`). If several are there, Turkish ones win (`.tr.srt` / `*.tr.*`). When
+Given `Some Movie.mkv`, it looks in the same folder for subtitle files whose
+name starts with `Some Movie` followed by a separator (`.`, `_`, `-`, space, or
+the extension itself). Extensions it handles: `.srt`, `.ass`, `.ssa`. If several
+are there, Turkish ones win (`.tr.*`); between the same language `.srt` wins,
+because shifting a plain-text file is safer than rewriting an ASS one. When
 comparing, it prefers English ones (`*.en.*`, `*.eng.*`). If it picks the
 wrong one, say which you want with `--sub`.
+
+`--fix` writes back in the same format it read: an `.ass` file keeps its
+`[V4+ Styles]` block and dialogue text untouched, only the `Start` and `End`
+fields of `Dialogue:` lines are rewritten (santisecond precision).
 
 ### Exit codes
 
