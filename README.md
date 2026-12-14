@@ -507,6 +507,11 @@ Measured on a Raspberry Pi 5 (8 GB, NVMe) with a 15 GB 4K file:
 
 The search itself is quick. Reading the video is what takes time.
 
+While the sound is being scanned, a progress line is written to the
+terminal (`    scanning the sound:  42%`). It disappears on the next line,
+so the report stays clean, and it is printed only when the output goes to a
+terminal: piped output, cron jobs and the tests never see it.
+
 ## What it cannot do
 
 - It fixes timing, not translation. A bad translation stays bad.

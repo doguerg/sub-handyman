@@ -101,10 +101,18 @@ class SubprocessTests(unittest.TestCase):
             ss._run(["ffprobe", "-version"])
         self.assertIs(run.call_args.kwargs.get("stdin"), ss.subprocess.DEVNULL)
 
-        with mock.patch("subprocess.run") as run:
-            run.return_value = mock.Mock(returncode=0, stderr=b"")
+        # ses taraması ilerleme göstergesi için Popen kullanır; aynı kural
+        # orada da geçerli: ffmpeg stdin'i miras almamalı.
+        import io
+
+        fake = mock.Mock()
+        fake.stdout = io.BytesIO(b"")
+        fake.stderr = io.BytesIO(b"")
+        fake.returncode = 0
+        fake.wait.return_value = 0
+        with mock.patch("subprocess.Popen", return_value=fake) as popen:
             ss.audio_speech_intervals(Path("x.mkv"), 10.0)
-        self.assertIs(run.call_args.kwargs.get("stdin"), ss.subprocess.DEVNULL)
+        self.assertIs(popen.call_args.kwargs.get("stdin"), ss.subprocess.DEVNULL)
 
 
 class SilenceDetectTests(unittest.TestCase):
