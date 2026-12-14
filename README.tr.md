@@ -376,10 +376,16 @@ sub_handyman [VİDEO | --scan DİZİN] [seçenekler]
 ### Hangi altyazıyı seçiyor
 
 `Bir Film.mkv` verildiğinde aynı klasörde adı `Bir Film` ile başlayıp bir ayırıcı
-(`.`, `_`, `-`, boşluk ya da doğrudan `.srt`) ile devam eden `.srt` dosyalarına
-bakar. Birden çok varsa Türkçe olanları (`.tr.srt` / `*.tr.*`) öne alır.
-Karşılaştırma için İngilizce olanları (`*.en.*`, `*.eng.*`) tercih eder. Yanlış
-olanı seçiyorsa `--sub` ile istediğini söyle.
+(`.`, `_`, `-`, boşluk ya da doğrudan uzantı) ile devam eden altyazı dosyalarına
+bakar. Desteklenen uzantılar: `.srt`, `.ass`, `.ssa`. Birden çok varsa Türkçe
+olanları (`.tr.*`) öne alır; aynı dilde `.srt` kazanır, çünkü düz metni
+kaydırmak ASS dosyasını yeniden yazmaktan daha güvenli. Karşılaştırma için
+İngilizce olanları (`*.en.*`, `*.eng.*`) tercih eder. Yanlış olanı seçiyorsa
+`--sub` ile istediğini söyle.
+
+`--fix` okuduğu biçimde geri yazar: `.ass` dosyasında `[V4+ Styles]` bölümü ve
+replik metinleri olduğu gibi kalır, yalnız `Dialogue:` satırlarının `Start` ve
+`End` alanları yeniden yazılır (santisecond hassasiyeti).
 
 ### Çıkış kodları
 

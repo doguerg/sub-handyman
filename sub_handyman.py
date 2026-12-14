@@ -36,7 +36,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "1.3.3"
+__version__ = "1.3.4"
 
 # ---------------------------------------------------------------- i18n
 # CLI metinleri iki dilli. Varsayılan İngilizce; SUB_HANDYMAN_LANG=tr ya da
@@ -44,7 +44,8 @@ __version__ = "1.3.3"
 LANG = os.environ.get("SUB_HANDYMAN_LANG", "en")
 
 STRINGS = {
-    "no_srt": {"en": "no .srt next to the video", "tr": "yanında .srt yok"},
+    "no_srt": {"en": "no subtitle (.srt/.ass) next to the video",
+               "tr": "yanında altyazı (.srt/.ass) yok"},
     "too_short": {"en": "subtitle too short ({n} cues)", "tr": "altyazı çok kısa ({n} replik)"},
     "ref_too_short": {"en": "the file it is compared with is too short",
                       "tr": "karşılaştırma dosyası çok kısa"},
@@ -155,6 +156,42 @@ def parse_srt(path: Path) -> list[tuple[float, float]]:
         if b > a:
             cues.append((a, b))
     return cues
+
+
+# ---------------------------------------------------------------- ass okuma
+# ASS/SSA yan dosyaları: `Dialogue: 0,0:00:00.00,0:00:15.05,Style,...` biçimi.
+# Zaman damgası iki haneli kesir kullanır (santisecond), metin alanı virgül
+# içerebildiği için split(maxsplit=9) şart. `Comment:` satırları atlanır.
+ASS_DIALOGUE_RE = re.compile(r"^\s*Dialogue:\s*(.*)$")
+
+
+def parse_ass(path: Path) -> list[tuple[float, float]]:
+    text = path.read_bytes().decode("utf-8-sig", errors="replace").replace("\r", "")
+    cues = []
+    for line in text.split("\n"):
+        m = ASS_DIALOGUE_RE.match(line)
+        if not m:
+            continue
+        fields = m.group(1).split(",", 9)
+        if len(fields) < 10:
+            continue
+        m1, m2 = TS_RE.search(fields[1]), TS_RE.search(fields[2])
+        if not m1 or not m2:
+            continue
+        a, b = _ts_to_sec(m1), _ts_to_sec(m2)
+        if b > a:
+            cues.append((a, b))
+    return cues
+
+
+SUB_EXTS = {".srt", ".ass", ".ssa"}
+
+
+def parse_cues(path: Path) -> list[tuple[float, float]]:
+    """Uzantıya bakıp doğru okuyucuyu seçer: .srt/.vtt -> parse_srt, .ass/.ssa -> parse_ass."""
+    if path.suffix.lower() in (".ass", ".ssa"):
+        return parse_ass(path)
+    return parse_srt(path)
 
 
 # ------------------------------------------------------------- ffmpeg/ffprobe
@@ -625,10 +662,85 @@ def _fmt_ts(t: float) -> str:
     return f"{h:02d}:{mi:02d}:{s:02d},{ms:03d}"
 
 
+def _fmt_ass_ts(t: float) -> str:
+    """ASS zaman damgası: H:MM:SS.cc (santisecond, saat tek hane)."""
+    total_cs = int(round(max(0.0, t) * 100))
+    sec_total, cs = divmod(total_cs, 100)
+    h, rem = divmod(sec_total, 3600)
+    mi, s = divmod(rem, 60)
+    return f"{h:d}:{mi:02d}:{s:02d}.{cs:02d}"
+
+
+def shift_ass(path: Path, delta: float, backup_dir: Path | None = None,
+              scale: float = 1.0, deltas: list[float] | None = None) -> Path:
+    """ASS yan dosyasının yalnız zaman alanlarını kaydırır; stil ve metin korunur.
+
+    `Dialogue` satırında ilk üç alan (Layer, Start, End) yeniden yazılır, kalanı
+    olduğu gibi bırakılır: metin içindeki virgüller, `{\\an8}` gibi etiketler ve
+    `[V4+ Styles]` bölümü bozulmaz.
+    """
+    raw = path.read_bytes()
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    try:
+        text = raw.decode("utf-8-sig")
+        encoding = "utf-8"
+    except UnicodeDecodeError:
+        text = raw.decode("cp1254", errors="replace")
+        encoding = "cp1254"
+        bom = False
+    text = text.replace("\r\n", "\n")
+    out = []
+    cue_no = 0
+    for line in text.split("\n"):
+        m = ASS_DIALOGUE_RE.match(line)
+        if not m:
+            out.append(line)
+            continue
+        fields = m.group(1).split(",", 9)
+        if len(fields) < 10:
+            out.append(line)
+            continue
+        m1, m2 = TS_RE.search(fields[1]), TS_RE.search(fields[2])
+        orig_a = _ts_to_sec(m1)
+        orig_b = _ts_to_sec(m2)
+        if not m1 or not m2 or orig_b <= orig_a:
+            out.append(line)
+            continue
+        d = deltas[cue_no] if deltas is not None and cue_no < len(deltas) else delta
+        cue_no += 1
+        a = orig_a * scale + d
+        b = orig_b * scale + d
+        length = max(0.2, b - a)
+        if a < 0:
+            a, b = 0.0, length
+        else:
+            b = max(b, a + 0.2)
+        fields[1], fields[2] = _fmt_ass_ts(a), _fmt_ass_ts(b)
+        out.append("Dialogue: " + ",".join(fields))
+    new = "\n".join(out).encode(encoding, errors="replace")
+    if bom:
+        new = b"\xef\xbb\xbf" + new
+    bak = _backup_path(path, backup_dir)
+    bak.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(path, bak)
+    path.write_bytes(new)
+    return bak
+
+
+def shift_subtitle(path: Path, delta: float, backup_dir: Path | None = None,
+                   scale: float = 1.0, deltas: list[float] | None = None) -> Path:
+    """Uzantıya göre shift_srt / shift_ass seçer."""
+    if path.suffix.lower() in (".ass", ".ssa"):
+        return shift_ass(path, delta, backup_dir, scale, deltas)
+    return shift_srt(path, delta, backup_dir, scale, deltas)
+
+
 # ------------------------------------------------------------ film bulma
 def _sibling_srts(video: Path) -> list[Path]:
-    """Video kök adıyla başlayan .srt'ler. glob() değil iterdir(): dosya adındaki
-    [ ] karakterleri glob'da karakter sınıfı sayılır ve dosya bulunamaz."""
+    """Video kök adıyla başlayan altyazılar (.srt, .ass, .ssa). glob() değil
+    iterdir(): dosya adındaki [ ] karakterleri glob'da karakter sınıfı sayılır ve
+    dosya bulunamaz. Sıralama .srt'yi öne alır: aynı ada hem .srt hem .ass varsa
+    düzenlenebilir düz metin tercih edilir."""
     stem = video.stem
     try:
         items = list(video.parent.iterdir())
@@ -636,11 +748,11 @@ def _sibling_srts(video: Path) -> list[Path]:
         return []
     out = []
     for p in items:
-        if not (p.is_file() and p.suffix.lower() == ".srt"):
+        if not (p.is_file() and p.suffix.lower() in SUB_EXTS):
             continue
         if p.name.startswith(stem) and len(p.name) > len(stem) and p.name[len(stem)] in "._- ":
             out.append(p)
-    return sorted(out)
+    return sorted(out, key=lambda p: (p.suffix.lower() != ".srt", p.name))
 
 
 def find_subtitle(video: Path) -> Path | None:
@@ -674,7 +786,7 @@ def analyze(video: Path, sub: Path | None, use_audio: bool) -> dict:
     sub = sub or find_subtitle(video)
     if not sub or not sub.exists():
         return {"video": str(video), "error": t("no_srt")}
-    cues = parse_srt(sub)
+    cues = parse_cues(sub)
     if len(cues) < 20:
         return {"video": str(video), "subtitle": str(sub), "error": t("too_short", n=len(cues))}
 
@@ -899,7 +1011,7 @@ def main() -> int:
                 if go:
                     # parçalı kaymada her repliğin kendi değeri var
                     deltas = _deltas_from_parts(r["parts"]) if r.get("parts") else None
-                    bak_path = shift_srt(
+                    bak_path = shift_subtitle(
                         Path(r["subtitle"]),
                         float(r["offset"]),
                         bak_dir,

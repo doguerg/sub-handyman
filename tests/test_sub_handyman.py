@@ -361,6 +361,107 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(names, ["a.mkv", "b.mp4"])
 
 
+class AssTests(unittest.TestCase):
+    """ASS/SSA yan dosyaları: ffmpeg'e gerek yok, saf metin."""
+
+    ASS_HEADER = ("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n"
+                  "Format: Name, Fontname, Fontsize\nStyle: Cap,Noto Sans,46\n\n[Events]\n"
+                  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+
+    def write_ass(self, dirpath: Path, name: str, dialogues: list[str]) -> Path:
+        p = dirpath / name
+        p.write_bytes((self.ASS_HEADER + "\n".join(dialogues) + "\n").encode("utf-8"))
+        return p
+
+    def test_parse_ass_reads_dialogue_times(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            f = self.write_ass(td, "a.ass", [
+                "Dialogue: 0,0:00:01.00,0:00:03.50,Cap,,0,0,0,,Merhaba.",
+                "Dialogue: 0,0:00:05.25,0:00:07.00,Cap,,0,0,0,,İkinci.",
+            ])
+            self.assertEqual(ss.parse_ass(f), [(1.0, 3.5), (5.25, 7.0)])
+
+    def test_parse_ass_ignores_comments_and_short_lines(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            f = self.write_ass(td, "a.ass", [
+                "Comment: 0,0:00:01.00,0:00:02.00,Cap,,0,0,0,,yorum",
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Cap,,0,0,0",
+                "Dialogue: 0,0:00:02.00,0:00:01.00,Cap,,0,0,0,,ters",
+            ])
+            self.assertEqual(ss.parse_ass(f), [])
+
+    def test_parse_ass_keeps_text_commas(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            f = self.write_ass(td, "a.ass", ["Dialogue: 0,0:00:01.00,0:00:02.00,Cap,,0,0,0,,bir, iki, üç"])
+            self.assertEqual(ss.parse_ass(f), [(1.0, 2.0)])
+
+    def test_parse_cues_dispatches_by_suffix(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            a = self.write_ass(td, "a.ass", ["Dialogue: 0,0:00:01.00,0:00:02.00,Cap,,0,0,0,,x"])
+            s = write_srt(td, "a.srt", SRT_SAMPLE)
+            self.assertEqual(ss.parse_cues(a), [(1.0, 2.0)])
+            self.assertEqual(len(ss.parse_cues(s)), 3)
+
+    def test_shift_ass_matches_shift_srt(self):
+        """Kaydırma aritmetiği iki format arasında birebir aynı olmalı."""
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            for delta in (-2.5, 0.0, 3.0):
+                a = self.write_ass(td, f"a{delta}.ass", [
+                    "Dialogue: 0,0:00:00.00,0:00:15.05,Cap,,0,0,0,,bir",
+                    "Dialogue: 0,0:00:12.60,0:00:37.42,Cap,,0,0,0,,iki",
+                ])
+                s = write_srt(td, f"s{delta}.srt",
+                              "1\n00:00:00,000 --> 00:00:15,050\nbir\n\n"
+                              "2\n00:00:12,600 --> 00:00:37,420\niki\n")
+                ss.shift_subtitle(a, delta)
+                ss.shift_subtitle(s, delta)
+                self.assertEqual(ss.parse_cues(a), ss.parse_cues(s), f"delta={delta}")
+
+    def test_shift_ass_preserves_styles_and_text(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            f = self.write_ass(td, "a.ass", [
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Cap,,0,0,0,,{\\an8}bir, iki",
+            ])
+            before = f.read_text(encoding="utf-8")
+            ss.shift_ass(f, 2.0)
+            after = f.read_text(encoding="utf-8")
+            kind = lambda t: [ln for ln in t.splitlines() if ln.startswith(("Style:", "Format:", "["))]
+            self.assertEqual(kind(before), kind(after))
+            self.assertIn("{\\an8}bir, iki", after)
+            self.assertIn("0:00:03.00,0:00:04.00", after)
+
+    def test_shift_ass_writes_santiseconds_and_backup(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            f = self.write_ass(td, "a.ass", ["Dialogue: 0,0:00:01.00,0:00:02.00,Cap,,0,0,0,,x"])
+            bak = ss.shift_ass(f, 1.5)
+            self.assertTrue(bak.exists())
+            self.assertIn("0:00:02.50,0:00:03.50", f.read_text(encoding="utf-8"))
+
+    def test_find_subtitle_accepts_ass(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            video = td / "Film.mkv"
+            video.write_bytes(b"")
+            a = self.write_ass(td, "Film.tr.ass", ["Dialogue: 0,0:00:01.00,0:00:02.00,Cap,,0,0,0,,x"])
+            self.assertEqual(ss.find_subtitle(video), a)
+
+    def test_find_subtitle_prefers_srt_over_ass_same_language(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            video = td / "Film.mkv"
+            video.write_bytes(b"")
+            self.write_ass(td, "Film.tr.ass", ["Dialogue: 0,0:00:01.00,0:00:02.00,Cap,,0,0,0,,x"])
+            srt = write_srt(td, "Film.tr.srt", SRT_SAMPLE)
+            self.assertEqual(ss.find_subtitle(video), srt)
+
+
 class CLIRegressionTests(unittest.TestCase):
     def test_scan_fix_preserves_exit_code_2_after_error(self):
         import io
